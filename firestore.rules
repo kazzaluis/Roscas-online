@@ -1,0 +1,189 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything not explicitly permitted below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonNegNumber(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isValidOrderSize(size) {
+      return size is string && size in ['chica', 'mediana', 'grande'];
+    }
+
+    function isValidFilling(filling) {
+      return filling is string && filling in ['queso con nutela', 'queso con zarza', 'tradicional (ate)', 'custom'];
+    }
+
+    function isValidPaymentStatus(status) {
+      return status is string && status in ['unpaid', 'paid', 'anticipo'];
+    }
+
+    function isValidPaymentMethod(method) {
+      return method is string && method in ['efectivo', 'transferencia'];
+    }
+
+    function isValidDeliveryStatus(status) {
+      return status is string && status in ['pending', 'delivered'];
+    }
+
+    function isValidPreparationStatus(status) {
+      return status is string && status in ['not-prepared', 'in-oven', 'prepared'];
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+        'clientName',
+        'size',
+        'filling',
+        'deliveryDate',
+        'deliveryTime',
+        'contactPhone',
+        'initialDeposit',
+        'totalCost',
+        'paymentStatus',
+        'deliveryStatus',
+        'preparationStatus',
+        'registrationDate',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'clientName',
+        'size',
+        'filling',
+        'customFillingNotes',
+        'deliveryDate',
+        'deliveryTime',
+        'contactPhone',
+        'initialDeposit',
+        'totalCost',
+        'paymentStatus',
+        'paymentMethod',
+        'liquidationPaymentMethod',
+        'liquidationDate',
+        'deliveryStatus',
+        'preparationStatus',
+        'registrationDate',
+        'updatedAt',
+        'observations'
+      ])
+      && data.clientName is string && data.clientName.size() >= 3 && data.clientName.size() <= 120
+      && isValidOrderSize(data.size)
+      && isValidFilling(data.filling)
+      && (!('customFillingNotes' in data) || (data.customFillingNotes is string && data.customFillingNotes.size() <= 500))
+      && data.deliveryDate is timestamp
+      && data.deliveryTime is string && data.deliveryTime.size() >= 1 && data.deliveryTime.size() <= 50
+      && data.contactPhone is string && data.contactPhone.size() >= 10 && data.contactPhone.size() <= 30
+      && isNonNegNumber(data.initialDeposit, 100000)
+      && isNonNegNumber(data.totalCost, 100000)
+      && isValidPaymentStatus(data.paymentStatus)
+      && (!('paymentMethod' in data) || isValidPaymentMethod(data.paymentMethod))
+      && (!('liquidationPaymentMethod' in data) || isValidPaymentMethod(data.liquidationPaymentMethod))
+      && (!('liquidationDate' in data) || data.liquidationDate is timestamp)
+      && isValidDeliveryStatus(data.deliveryStatus)
+      && isValidPreparationStatus(data.preparationStatus)
+      && data.registrationDate is timestamp
+      && data.updatedAt is timestamp
+      && (!('observations' in data) || (data.observations is string && data.observations.size() <= 500));
+    }
+
+    function isValidPricesMap(prices) {
+      return prices is map
+        && prices.keys().hasAll(['chica', 'mediana', 'grande'])
+        && prices.keys().hasOnly(['chica', 'mediana', 'grande'])
+        && isNonNegNumber(prices.chica, 100000)
+        && isNonNegNumber(prices.mediana, 100000)
+        && isNonNegNumber(prices.grande, 100000);
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll([
+        'prices',
+        'brandName',
+        'brandSubtitle',
+        'greetingName',
+        'productionDaysAhead',
+        'suggestedDepositPercent',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'prices',
+        'brandName',
+        'brandSubtitle',
+        'greetingName',
+        'productionDaysAhead',
+        'suggestedDepositPercent',
+        'updatedAt'
+      ])
+      && isValidPricesMap(data.prices)
+      && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 100
+      && data.brandSubtitle is string && data.brandSubtitle.size() >= 1 && data.brandSubtitle.size() <= 100
+      && data.greetingName is string && data.greetingName.size() >= 1 && data.greetingName.size() <= 60
+      && data.productionDaysAhead is int && data.productionDaysAhead >= 1 && data.productionDaysAhead <= 30
+      && (data.suggestedDepositPercent is int || data.suggestedDepositPercent is float)
+      && data.suggestedDepositPercent >= 0 && data.suggestedDepositPercent <= 100
+      && data.updatedAt is timestamp;
+    }
+
+    // Orders collection: direct bakery team access without sign-in per user specification.
+    // Reads are bounded; all writes undergo strict blueprint schema, enum, size, and server timestamp validation.
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if request.query.limit != null && request.query.limit <= 500;
+
+      allow create: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().registrationDate == request.time
+        && incoming().updatedAt == request.time
+        && (!('liquidationDate' in incoming()) || incoming().liquidationDate == request.time);
+
+      allow update: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().registrationDate == existing().registrationDate
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Kitchen preparation stage update
+          (incoming().diff(existing()).affectedKeys().hasOnly(['preparationStatus', 'updatedAt']))
+          ||
+          // Action 2: Delivery status update
+          (incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'updatedAt']))
+          ||
+          // Action 3: Full payment settlement / liquidation (locked once paid)
+          (
+            existing().paymentStatus != 'paid'
+            && incoming().paymentStatus == 'paid'
+            && incoming().liquidationDate == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'liquidationPaymentMethod', 'liquidationDate', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(orderId);
+    }
+
+    // Business configuration singleton: /settings/general
+    match /settings/{settingId} {
+      allow get: if settingId == 'general';
+      allow list: if false;
+      allow create, update: if settingId == 'general'
+        && isValidAppSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

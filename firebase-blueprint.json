@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "Order": {
+      "title": "Order",
+      "description": "A rosca order managed by the bakery staff in real time.",
+      "type": "object",
+      "properties": {
+        "clientName": {
+          "type": "string",
+          "description": "Full name of the customer who placed the order.",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "size": {
+          "type": "string",
+          "description": "Size of the rosca.",
+          "enum": ["chica", "mediana", "grande"]
+        },
+        "filling": {
+          "type": "string",
+          "description": "Selected filling flavor or custom option.",
+          "enum": ["queso con nutela", "queso con zarza", "tradicional (ate)", "custom"]
+        },
+        "customFillingNotes": {
+          "type": "string",
+          "description": "Optional notes describing a custom filling.",
+          "maxLength": 500
+        },
+        "deliveryDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Scheduled delivery date stored as a Firestore Timestamp."
+        },
+        "deliveryTime": {
+          "type": "string",
+          "description": "Scheduled pickup time label (e.g. 3:00 PM).",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "contactPhone": {
+          "type": "string",
+          "description": "Customer contact phone number.",
+          "minLength": 10,
+          "maxLength": 30
+        },
+        "initialDeposit": {
+          "type": "number",
+          "description": "Initial deposit paid when registering the order."
+        },
+        "totalCost": {
+          "type": "number",
+          "description": "Total order price in MXN."
+        },
+        "paymentStatus": {
+          "type": "string",
+          "description": "Current payment status.",
+          "enum": ["unpaid", "paid", "anticipo"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Payment method used for the initial deposit.",
+          "enum": ["efectivo", "transferencia"]
+        },
+        "liquidationPaymentMethod": {
+          "type": "string",
+          "description": "Payment method used to settle the remaining balance.",
+          "enum": ["efectivo", "transferencia"]
+        },
+        "liquidationDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the order was settled in full."
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "description": "Whether the order has been delivered to the customer.",
+          "enum": ["pending", "delivered"]
+        },
+        "preparationStatus": {
+          "type": "string",
+          "description": "Current kitchen preparation stage.",
+          "enum": ["not-prepared", "in-oven", "prepared"]
+        },
+        "registrationDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the order was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update to the order."
+        },
+        "observations": {
+          "type": "string",
+          "description": "Optional extra notes about the order.",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "clientName",
+        "size",
+        "filling",
+        "deliveryDate",
+        "deliveryTime",
+        "contactPhone",
+        "initialDeposit",
+        "totalCost",
+        "paymentStatus",
+        "deliveryStatus",
+        "preparationStatus",
+        "registrationDate",
+        "updatedAt"
+      ]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Bakery pricing, production window, and branding configuration.",
+      "type": "object",
+      "properties": {
+        "prices": {
+          "type": "object",
+          "description": "Map of prices by size (chica, mediana, grande)."
+        },
+        "brandName": {
+          "type": "string",
+          "description": "Displayed bakery name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "brandSubtitle": {
+          "type": "string",
+          "description": "Displayed bakery subtitle.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "greetingName": {
+          "type": "string",
+          "description": "Name used in the dashboard greeting.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "productionDaysAhead": {
+          "type": "number",
+          "description": "Number of days shown ahead in the production report (1-30)."
+        },
+        "suggestedDepositPercent": {
+          "type": "number",
+          "description": "Suggested deposit percentage button (0-100)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when settings were last saved."
+        }
+      },
+      "required": [
+        "prices",
+        "brandName",
+        "brandSubtitle",
+        "greetingName",
+        "productionDaysAhead",
+        "suggestedDepositPercent",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Collection of bakery orders synchronized in real time."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Singleton business configuration stored at /settings/general."
+    }
+  }
+}
