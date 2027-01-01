@@ -33,7 +33,7 @@
         },
         "deliveryTime": {
           "type": "string",
-          "description": "Scheduled pickup time label (e.g. 3:00 PM).",
+          "description": "Scheduled pickup time slot.",
           "minLength": 1,
           "maxLength": 50
         },
@@ -47,9 +47,18 @@
           "type": "number",
           "description": "Initial deposit paid when registering the order."
         },
+        "extraCost": {
+          "type": "number",
+          "description": "Optional extra charge added to the rosca order in MXN."
+        },
+        "extraCostNotes": {
+          "type": "string",
+          "description": "Optional description explaining the extra charge.",
+          "maxLength": 300
+        },
         "totalCost": {
           "type": "number",
-          "description": "Total order price in MXN."
+          "description": "Total order price in MXN (base size price plus extraCost)."
         },
         "paymentStatus": {
           "type": "string",
@@ -115,7 +124,7 @@
     },
     "AppSettings": {
       "title": "AppSettings",
-      "description": "Bakery pricing, production window, and branding configuration.",
+      "description": "Bakery pricing, delivery slots, production window, and branding configuration.",
       "type": "object",
       "properties": {
         "prices": {
@@ -147,6 +156,10 @@
         "suggestedDepositPercent": {
           "type": "number",
           "description": "Suggested deposit percentage button (0-100)."
+        },
+        "deliveryTimeSlots": {
+          "type": "array",
+          "description": "List of allowed delivery time slot labels (1 to 24 items)."
         },
         "updatedAt": {
           "type": "string",

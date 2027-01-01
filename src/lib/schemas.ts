@@ -18,7 +18,7 @@ export const orderSchema = z.object({
   deliveryTime: z
     .string()
     .trim()
-    .min(1, 'La hora de recolección es requerida.')
+    .min(1, 'Por favor, elige un horario de entrega.')
     .max(50, 'La hora de recolección no puede exceder 50 caracteres'),
   contactPhone: z
     .string()
@@ -29,6 +29,15 @@ export const orderSchema = z.object({
     .number()
     .min(0, 'El depósito no puede ser negativo')
     .max(100000, 'El depósito excede el límite permitido'),
+  extraCost: z.coerce
+    .number()
+    .min(0, 'El costo extra no puede ser negativo')
+    .max(100000, 'El costo extra excede el límite permitido')
+    .default(0),
+  extraCostNotes: z
+    .string()
+    .max(300, 'El detalle del costo extra no puede exceder 300 caracteres')
+    .optional(),
   paymentMethod: z.enum(['efectivo', 'transferencia']).optional(),
   observations: z
     .string()

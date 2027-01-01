@@ -43,6 +43,9 @@ interface DailyReport {
 
   totalByCash: number;
   totalByTransfer: number;
+
+  extraCostsTotal: number;
+  extraCostOrders: Order[];
   
   orders: Order[];
 }
@@ -52,11 +55,18 @@ const calculateDailyReport = (reportDate: Date, allOrders: Order[]): DailyReport
     let depositsByTransfer = 0;
     let liquidationsByCash = 0;
     let liquidationsByTransfer = 0;
+    let extraCostsTotal = 0;
 
     // We now iterate through ALL orders, not just the ones created today.
     allOrders.forEach(order => {
+        const isRegisteredToday = isSameDay(order.registrationDate, reportDate);
+
+        if (isRegisteredToday && order.extraCost > 0) {
+            extraCostsTotal += order.extraCost;
+        }
+
         // 1. Check for deposits made on the report date.
-        if (order.initialDeposit > 0 && isSameDay(order.registrationDate, reportDate)) {
+        if (order.initialDeposit > 0 && isRegisteredToday) {
              if (order.paymentMethod === 'efectivo') {
                 depositsByCash += order.initialDeposit;
             } else if (order.paymentMethod === 'transferencia') {
@@ -87,6 +97,8 @@ const calculateDailyReport = (reportDate: Date, allOrders: Order[]): DailyReport
       (order.liquidationDate && isSameDay(order.liquidationDate, reportDate))
     );
 
+    const extraCostOrders = ordersForReportList.filter(order => order.extraCost > 0);
+
     return { 
       totalRevenue,
       depositsTotal,
@@ -97,6 +109,8 @@ const calculateDailyReport = (reportDate: Date, allOrders: Order[]): DailyReport
       liquidationsByTransfer,
       totalByCash,
       totalByTransfer,
+      extraCostsTotal,
+      extraCostOrders,
       orders: ordersForReportList 
     };
 };
@@ -164,6 +178,28 @@ const DailyCashReportDialog = ({ date, orders, open, onOpenChange }: { date: Dat
               </div>
             </div>
 
+            <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 space-y-2">
+                <div className="flex justify-between items-center font-semibold text-amber-950">
+                    <span>Apartado Especial · Costos Extras del Día</span>
+                    <span>{formatCurrency(report.extraCostsTotal)}</span>
+                </div>
+                <p className="text-[11px] text-amber-900/80">
+                    Incluido dentro del total general de los pedidos y cobros del día.
+                </p>
+                {report.extraCostOrders.length > 0 ? (
+                    <ul className="pl-3 text-xs text-amber-950 list-disc list-inside max-h-20 overflow-y-auto space-y-0.5">
+                        {report.extraCostOrders.map(order => (
+                            <li key={`extra-${order.id}`}>
+                                {order.clientName}: +{formatCurrency(order.extraCost)}
+                                {order.extraCostNotes ? ` (${order.extraCostNotes})` : ''}
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p className="text-xs text-amber-900/75">Sin costos extras registrados en esta fecha.</p>
+                )}
+            </div>
+
              <div className="space-y-1">
                 <h4 className="font-semibold">Movimientos del Día ({report.orders.length}):</h4>
                 {report.orders.length > 0 ? (
@@ -176,6 +212,11 @@ const DailyCashReportDialog = ({ date, orders, open, onOpenChange }: { date: Dat
                            return (
                             <li key={order.id}>
                                 {order.clientName} - {formatCurrency(order.totalCost)}
+                                {order.extraCost > 0 && (
+                                    <span className="ml-1 text-amber-700 font-medium">
+                                        [Incl. +{formatCurrency(order.extraCost)} extra]
+                                    </span>
+                                )}
                                 {isRegistrationWithDeposit && (
                                     <span className="ml-1 text-blue-600">
                                         (Anticipo: {formatCurrency(order.initialDeposit)} - {order.paymentMethod})
@@ -328,17 +369,26 @@ export default function OrderDashboard() {
     doc.text(`Total Efectivo: ${formatCurrency(incomeReport.totalByCash)}`, summaryX, summaryY, { align: 'right' });
     summaryY += 5;
     doc.text(`Total Transferencia: ${formatCurrency(incomeReport.totalByTransfer)}`, summaryX, summaryY, { align: 'right' });
+    summaryY += 5;
+    doc.text(`Costos Extras (pedidos del día): ${formatCurrency(incomeReport.extraCostsTotal)}`, summaryX, summaryY, { align: 'right' });
+
+    const tableExtraTotal = filteredOrders.reduce((acc, o) => acc + (o.extraCost || 0), 0);
+    const tableGrandTotal = filteredOrders.reduce((acc, o) => acc + o.totalCost, 0);
 
     autoTable(doc, {
-      startY: tableStartY + 10,
-      head: [['Nombre Cliente', 'Tamaño', 'Relleno', 'Fecha Entrega', 'Costo Total', 'Anticipo', 'Método Anticipo', 'Saldo Pendiente', 'Pago', 'Entrega', 'Preparación']],
+      startY: tableStartY + 12,
+      head: [['Nombre Cliente', 'Tamaño', 'Relleno', 'Fecha Entrega', 'Costo Extra', 'Costo Total', 'Anticipo', 'Método Anticipo', 'Saldo Pendiente', 'Pago', 'Entrega', 'Preparación']],
       body: filteredOrders.map(order => {
         const remainingBalance = order.totalCost - order.initialDeposit;
+        const extraLabel = order.extraCost > 0
+          ? `${formatCurrency(order.extraCost)}${order.extraCostNotes ? ` (${order.extraCostNotes})` : ''}`
+          : formatCurrency(0);
         return [
           order.clientName,
           order.size,
           order.filling === 'custom' && order.customFillingNotes ? `Personalizado: ${order.customFillingNotes}` : order.filling,
           `${format(new Date(order.deliveryDate), 'PPP', { locale: es })} - ${order.deliveryTime}`,
+          extraLabel,
           formatCurrency(order.totalCost),
           formatCurrency(order.initialDeposit),
           order.paymentMethod || 'N/A',
@@ -363,6 +413,16 @@ export default function OrderDashboard() {
         3: { cellWidth: 35 }, // Fecha Entrega
       }
     });
+
+    const finalY = ((doc as any).lastAutoTable?.finalY ?? tableStartY + 25) + 8;
+    doc.setFontSize(10);
+    doc.setFont('Lato', 'bold');
+    doc.setTextColor(40);
+    doc.text(
+      `Resumen de tabla · Costos Extras: ${formatCurrency(tableExtraTotal)}   |   Total General (con extras): ${formatCurrency(tableGrandTotal)}`,
+      14,
+      finalY
+    );
 
     const pageCount = (doc as any).internal.getNumberOfPages();
     for(let i = 1; i <= pageCount; i++) {

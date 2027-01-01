@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -39,6 +38,9 @@ import type { AppSettings, OrderSize, PaymentStatus } from "@/lib/definitions";
 
 type OrderFormValues = z.infer<typeof orderSchema>;
 
+const formatCurrency = (amount: number) =>
+  new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(amount);
+
 export default function OrderForm() {
   const [isPending, startTransition] = useTransition();
   const [isSuggesting, startSuggestionTransition] = useTransition();
@@ -56,8 +58,9 @@ export default function OrderForm() {
       contactPhone: "",
       deliveryTime: "",
       initialDeposit: 0,
+      extraCost: 0,
+      extraCostNotes: "",
       observations: "",
-      // deliveryDate is set in useEffect to avoid hydration mismatch
     },
   });
 
@@ -65,52 +68,74 @@ export default function OrderForm() {
     form.setValue("deliveryDate", new Date());
     const unsubscribe = subscribeToSettings((nextSettings) => {
       setSettings(nextSettings);
+      const currentSlot = form.getValues("deliveryTime");
+      if (currentSlot && !nextSettings.deliveryTimeSlots.includes(currentSlot)) {
+        form.setValue("deliveryTime", "");
+      }
     });
     return () => {
       unsubscribe();
     };
   }, [form]);
 
-
   const selectedSize = form.watch("size");
   const selectedFilling = form.watch("filling");
+  const extraCostInput = form.watch("extraCost");
 
-  const totalCost = useMemo(
+  const baseCost = useMemo(
     () => settings.prices[selectedSize as OrderSize] ?? 0,
     [selectedSize, settings.prices]
   );
 
+  const extraCostAmount = useMemo(() => {
+    const num = Number(extraCostInput);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return Math.min(100000, num);
+  }, [extraCostInput]);
+
+  const totalCost = useMemo(() => baseCost + extraCostAmount, [baseCost, extraCostAmount]);
+
   function onSubmit(data: OrderFormValues) {
     startTransition(async () => {
       try {
-        const { size, initialDeposit, ...rest } = data;
-        let paymentStatus: PaymentStatus = 'unpaid';
-        if (initialDeposit >= totalCost && totalCost > 0) {
-            paymentStatus = 'paid';
+        const { size, initialDeposit, extraCost, extraCostNotes, ...rest } = data;
+        const cleanExtraCost =
+          Number.isFinite(Number(extraCost)) && Number(extraCost) > 0
+            ? Math.min(100000, Number(extraCost))
+            : 0;
+        const computedTotal = (settings.prices[size as OrderSize] ?? 0) + cleanExtraCost;
+
+        let paymentStatus: PaymentStatus = "unpaid";
+        if (initialDeposit >= computedTotal && computedTotal > 0) {
+          paymentStatus = "paid";
         } else if (initialDeposit > 0) {
-            paymentStatus = 'anticipo';
+          paymentStatus = "anticipo";
         }
 
         await addOrder({
           ...rest,
           size,
           initialDeposit,
-          totalCost,
+          extraCost: cleanExtraCost,
+          extraCostNotes: cleanExtraCost > 0 ? extraCostNotes : undefined,
+          totalCost: computedTotal,
           paymentStatus,
-          deliveryStatus: 'pending',
+          deliveryStatus: "pending",
         });
 
         form.reset({
-            clientName: "",
-            size: "mediana",
-            filling: "queso con nutela",
-            customFillingNotes: "",
-            contactPhone: "",
-            deliveryTime: "",
-            initialDeposit: 0,
-            observations: "",
-            deliveryDate: new Date(),
-            paymentMethod: undefined,
+          clientName: "",
+          size: "mediana",
+          filling: "queso con nutela",
+          customFillingNotes: "",
+          contactPhone: "",
+          deliveryTime: "",
+          initialDeposit: 0,
+          extraCost: 0,
+          extraCostNotes: "",
+          observations: "",
+          deliveryDate: new Date(),
+          paymentMethod: undefined,
         });
         setSuggestions([]);
         toast({
@@ -130,28 +155,31 @@ export default function OrderForm() {
 
   const handleGetSuggestions = () => {
     startSuggestionTransition(async () => {
-        setSuggestions([]);
-        const result = await getFillingSuggestionsAction({size: selectedSize as OrderSize, currentFilling: selectedFilling});
-        if (result.error) {
-            toast({
-                title: "Error de Sugerencia IA",
-                description: result.error,
-                variant: "destructive",
-            });
-        } else if (result.suggestions) {
-            setSuggestions(result.suggestions);
-            if(result.suggestions.length > 0) {
-              toast({
-                title: "¡Sugerencias Listas!",
-                description: "La IA ha sugerido algunos rellenos populares.",
-              });
-            } else {
-              toast({
-                title: "Sin Sugerencias",
-                description: "La IA no pudo encontrar sugerencias para esta combinación.",
-              });
-            }
+      setSuggestions([]);
+      const result = await getFillingSuggestionsAction({
+        size: selectedSize as OrderSize,
+        currentFilling: selectedFilling,
+      });
+      if (result.error) {
+        toast({
+          title: "Error de Sugerencia IA",
+          description: result.error,
+          variant: "destructive",
+        });
+      } else if (result.suggestions) {
+        setSuggestions(result.suggestions);
+        if (result.suggestions.length > 0) {
+          toast({
+            title: "¡Sugerencias Listas!",
+            description: "La IA ha sugerido algunos rellenos populares.",
+          });
+        } else {
+          toast({
+            title: "Sin Sugerencias",
+            description: "La IA no pudo encontrar sugerencias para esta combinación.",
+          });
         }
+      }
     });
   };
 
@@ -162,14 +190,15 @@ export default function OrderForm() {
   const setSuggestedDeposit = () => {
     const pct = settings.suggestedDepositPercent;
     if (pct > 0) {
-      form.setValue("initialDeposit", Math.round((totalCost * pct) / 100), { shouldValidate: true });
+      form.setValue("initialDeposit", Math.round((totalCost * pct) / 100), {
+        shouldValidate: true,
+      });
     }
   };
-  
+
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        
         <FormField
           control={form.control}
           name="clientName"
@@ -183,7 +212,7 @@ export default function OrderForm() {
             </FormItem>
           )}
         />
-        
+
         <div className="grid grid-cols-2 gap-4">
           <FormField
             control={form.control}
@@ -210,8 +239,13 @@ export default function OrderForm() {
           <div className="flex flex-col justify-end">
             <p className="text-sm font-medium text-muted-foreground">Costo Total</p>
             <p className="font-headline text-2xl font-semibold">
-                {new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(totalCost)}
+              {formatCurrency(totalCost)}
             </p>
+            {extraCostAmount > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Base {formatCurrency(baseCost)} + Extra {formatCurrency(extraCostAmount)}
+              </p>
+            )}
           </div>
         </div>
 
@@ -236,108 +270,179 @@ export default function OrderForm() {
                   </SelectContent>
                 </Select>
                 <Popover>
-                    <PopoverTrigger asChild>
-                        <Button type="button" variant="outline" size="icon" onClick={handleGetSuggestions} disabled={isSuggesting} aria-label="Obtener sugerencias de IA">
-                            <Sparkles className={cn("h-4 w-4", isSuggesting && "animate-spin")} />
-                        </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-80">
-                        <div className="grid gap-4">
-                            <div className="space-y-2">
-                                <h4 className="font-medium leading-none">Sugerencias de Relleno</h4>
-                                <p className="text-sm text-muted-foreground">Basado en pedidos populares para este tamaño.</p>
-                            </div>
-                            {suggestions.length > 0 ? (
-                                <ul className="grid gap-2">
-                                    {suggestions.map((s, i) => <li key={i} className="text-sm font-medium p-2 bg-accent/50 rounded-md">{s}</li>)}
-                                </ul>
-                            ) : (
-                                <p className="text-sm text-muted-foreground">{isSuggesting ? "Pensando..." : "No hay sugerencias disponibles. Prueba un tamaño diferente."}</p>
-                            )}
-                        </div>
-                    </PopoverContent>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={handleGetSuggestions}
+                      disabled={isSuggesting}
+                      aria-label="Obtener sugerencias de IA"
+                    >
+                      <Sparkles className={cn("h-4 w-4", isSuggesting && "animate-spin")} />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-80">
+                    <div className="grid gap-4">
+                      <div className="space-y-2">
+                        <h4 className="font-medium leading-none">Sugerencias de Relleno</h4>
+                        <p className="text-sm text-muted-foreground">
+                          Basado en pedidos populares para este tamaño.
+                        </p>
+                      </div>
+                      {suggestions.length > 0 ? (
+                        <ul className="grid gap-2">
+                          {suggestions.map((s, i) => (
+                            <li
+                              key={i}
+                              className="text-sm font-medium p-2 bg-accent/50 rounded-md"
+                            >
+                              {s}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          {isSuggesting
+                            ? "Pensando..."
+                            : "No hay sugerencias disponibles. Prueba un tamaño diferente."}
+                        </p>
+                      )}
+                    </div>
+                  </PopoverContent>
                 </Popover>
-
               </div>
               <FormMessage />
             </FormItem>
           )}
         />
-        
+
         {selectedFilling === "custom" && (
-            <FormField
+          <FormField
             control={form.control}
             name="customFillingNotes"
             render={({ field }) => (
-                <FormItem>
+              <FormItem>
                 <FormLabel>Notas de Relleno Personalizado</FormLabel>
                 <FormControl>
-                    <Textarea placeholder="Describe el relleno personalizado..." {...field} />
+                  <Textarea placeholder="Describe el relleno personalizado..." {...field} />
                 </FormControl>
                 <FormMessage />
-                </FormItem>
+              </FormItem>
             )}
-            />
+          />
         )}
-        
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name="extraCost"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Costo Extra (MXN)</FormLabel>
+                <FormControl>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="0.00"
+                    {...field}
+                    value={field.value ?? ""}
+                    onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="extraCostNotes"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Detalle de Extra (Opcional)</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder="Ej. Muñequitos, caja especial..."
+                    maxLength={300}
+                    {...field}
+                    value={field.value ?? ""}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
         <div className="grid grid-cols-2 gap-4">
-            <FormField
+          <FormField
             control={form.control}
             name="deliveryDate"
             render={({ field }) => (
-                <FormItem className="flex flex-col">
+              <FormItem className="flex flex-col">
                 <FormLabel>Fecha de Entrega</FormLabel>
                 <Popover>
-                    <PopoverTrigger asChild>
+                  <PopoverTrigger asChild>
                     <FormControl>
-                        <Button
+                      <Button
                         variant={"outline"}
                         className={cn(
-                            "w-full pl-3 text-left font-normal",
-                            !field.value && "text-muted-foreground"
+                          "w-full pl-3 text-left font-normal",
+                          !field.value && "text-muted-foreground"
                         )}
-                        >
+                      >
                         {field.value ? (
-                            format(field.value, "PPP", { locale: es })
+                          format(field.value, "PPP", { locale: es })
                         ) : (
-                            <span>Elige una fecha</span>
+                          <span>Elige una fecha</span>
                         )}
                         <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
-                        </Button>
+                      </Button>
                     </FormControl>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0" align="start">
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0" align="start">
                     <Calendar
-                        mode="single"
-                        selected={field.value}
-                        onSelect={field.onChange}
-                        disabled={(date) =>
-                        date < new Date(new Date().setHours(0,0,0,0))
-                        }
-                        initialFocus
-                        locale={es}
+                      mode="single"
+                      selected={field.value}
+                      onSelect={field.onChange}
+                      disabled={(date) =>
+                        date < new Date(new Date().setHours(0, 0, 0, 0))
+                      }
+                      initialFocus
+                      locale={es}
                     />
-                    </PopoverContent>
+                  </PopoverContent>
                 </Popover>
                 <FormMessage />
-                </FormItem>
+              </FormItem>
             )}
-            />
-            <FormField
+          />
+          <FormField
             control={form.control}
             name="deliveryTime"
             render={({ field }) => (
-                <FormItem>
-                <FormLabel>Hora de Recolección</FormLabel>
-                <FormControl>
-                    <Input placeholder="Ej. 3:00 PM" {...field} />
-                </FormControl>
+              <FormItem className="flex flex-col">
+                <FormLabel>Horario de Entrega</FormLabel>
+                <Select onValueChange={field.onChange} value={field.value}>
+                  <FormControl>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Elige un horario" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {settings.deliveryTimeSlots.map((slot) => (
+                      <SelectItem key={slot} value={slot}>
+                        {slot}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <FormMessage />
-                </FormItem>
+              </FormItem>
             )}
-            />
+          />
         </div>
-
 
         <FormField
           control={form.control}
@@ -352,7 +457,7 @@ export default function OrderForm() {
             </FormItem>
           )}
         />
-        
+
         <FormField
           control={form.control}
           name="initialDeposit"
@@ -361,14 +466,34 @@ export default function OrderForm() {
               <FormLabel>Depósito Inicial</FormLabel>
               <div className="flex items-center gap-2">
                 <FormControl>
-                  <Input type="number" placeholder="0.00" {...field} value={field.value ?? ''} onChange={e => field.onChange(parseFloat(e.target.value) || 0)} />
+                  <Input
+                    type="number"
+                    placeholder="0.00"
+                    {...field}
+                    value={field.value ?? ""}
+                    onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
+                  />
                 </FormControl>
-                {settings.suggestedDepositPercent > 0 && settings.suggestedDepositPercent < 100 && (
-                  <Button type="button" variant="outline" size="sm" onClick={setSuggestedDeposit} className="shrink-0">
-                    {settings.suggestedDepositPercent}%
-                  </Button>
-                )}
-                <Button type="button" variant="outline" onClick={setAsPaid} className="shrink-0">Pagado</Button>
+                {settings.suggestedDepositPercent > 0 &&
+                  settings.suggestedDepositPercent < 100 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={setSuggestedDeposit}
+                      className="shrink-0"
+                    >
+                      {settings.suggestedDepositPercent}%
+                    </Button>
+                  )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={setAsPaid}
+                  className="shrink-0"
+                >
+                  Pagado
+                </Button>
               </div>
               <FormMessage />
             </FormItem>
@@ -410,13 +535,17 @@ export default function OrderForm() {
           control={form.control}
           name="observations"
           render={({ field }) => (
-              <FormItem>
+            <FormItem>
               <FormLabel>Observaciones</FormLabel>
               <FormControl>
-                  <Textarea placeholder="Notas adicionales sobre el pedido..." {...field} value={field.value ?? ''} />
+                <Textarea
+                  placeholder="Notas adicionales sobre el pedido..."
+                  {...field}
+                  value={field.value ?? ""}
+                />
               </FormControl>
               <FormMessage />
-              </FormItem>
+            </FormItem>
           )}
         />
 

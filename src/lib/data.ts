@@ -51,6 +51,12 @@ function mapDocToOrder(id: string, data: DocumentData): Order {
     deliveryTime: String(data.deliveryTime ?? ''),
     contactPhone: String(data.contactPhone ?? ''),
     initialDeposit: Number(data.initialDeposit ?? 0),
+    extraCost:
+      typeof data.extraCost === 'number' && Number.isFinite(data.extraCost)
+        ? Math.max(0, data.extraCost)
+        : 0,
+    extraCostNotes:
+      typeof data.extraCostNotes === 'string' ? data.extraCostNotes : undefined,
     totalCost: Number(data.totalCost ?? 0),
     paymentStatus: data.paymentStatus,
     paymentMethod: data.paymentMethod,
@@ -137,7 +143,9 @@ export async function addOrder(
   const path = `${ORDERS_COLLECTION}/${id}`;
 
   const cleanNotes = order.customFillingNotes?.trim().slice(0, 500);
+  const cleanExtraNotes = order.extraCostNotes?.trim().slice(0, 300);
   const cleanObservations = order.observations?.trim().slice(0, 500);
+  const sanitizedExtraCost = Math.min(100000, Math.max(0, Number(order.extraCost) || 0));
 
   const payload: Record<string, unknown> = {
     clientName: order.clientName.trim().slice(0, 120),
@@ -149,7 +157,8 @@ export async function addOrder(
     deliveryTime: order.deliveryTime.trim().slice(0, 50),
     contactPhone: order.contactPhone.trim().slice(0, 30),
     initialDeposit: Math.min(100000, Math.max(0, Number(order.initialDeposit) || 0)),
-    totalCost: Math.min(100000, Math.max(0, Number(order.totalCost) || 0)),
+    extraCost: sanitizedExtraCost,
+    totalCost: Math.min(200000, Math.max(0, Number(order.totalCost) || 0)),
     paymentStatus: order.paymentStatus,
     deliveryStatus: order.deliveryStatus,
     preparationStatus: 'not-prepared',
@@ -159,6 +168,9 @@ export async function addOrder(
 
   if (cleanNotes) {
     payload.customFillingNotes = cleanNotes;
+  }
+  if (cleanExtraNotes && sanitizedExtraCost > 0) {
+    payload.extraCostNotes = cleanExtraNotes;
   }
   if (cleanObservations) {
     payload.observations = cleanObservations;
@@ -182,6 +194,8 @@ export async function addOrder(
       clientName: String(payload.clientName),
       deliveryTime: String(payload.deliveryTime),
       contactPhone: String(payload.contactPhone),
+      extraCost: sanitizedExtraCost,
+      extraCostNotes: cleanExtraNotes && sanitizedExtraCost > 0 ? cleanExtraNotes : undefined,
       customFillingNotes: cleanNotes || undefined,
       observations: cleanObservations || undefined,
       preparationStatus: 'not-prepared',

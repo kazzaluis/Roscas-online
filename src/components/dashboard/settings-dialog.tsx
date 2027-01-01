@@ -13,8 +13,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { RotateCcw, Save, DollarSign, Factory, Store } from 'lucide-react';
-import { DEFAULT_SETTINGS, getSettings, saveSettings } from '@/lib/settings';
+import { RotateCcw, Save, DollarSign, Factory, Store, Clock, Plus, Trash2 } from 'lucide-react';
+import {
+  DEFAULT_SETTINGS,
+  getSettings,
+  normalizeDeliveryTimeSlots,
+  saveSettings,
+} from '@/lib/settings';
 import type { AppSettings } from '@/lib/definitions';
 import { useToast } from '@/hooks/use-toast';
 
@@ -25,6 +30,7 @@ interface SettingsDialogProps {
 
 export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   const [formState, setFormState] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [newSlot, setNewSlot] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const { toast } = useToast();
@@ -33,6 +39,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     if (!open) return;
     let active = true;
     setIsLoading(true);
+    setNewSlot('');
     getSettings()
       .then((loaded) => {
         if (active) {
@@ -71,6 +78,55 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     }));
   };
 
+  const handleAddSlot = () => {
+    const cleaned = newSlot.trim().slice(0, 50);
+    if (!cleaned) return;
+    if (formState.deliveryTimeSlots.includes(cleaned)) {
+      toast({
+        title: 'Horario duplicado',
+        description: `El horario "${cleaned}" ya está en la lista.`,
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (formState.deliveryTimeSlots.length >= 24) {
+      toast({
+        title: 'Límite alcanzado',
+        description: 'Puedes configurar hasta 24 horarios de entrega.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setFormState((prev) => ({
+      ...prev,
+      deliveryTimeSlots: [...prev.deliveryTimeSlots, cleaned],
+    }));
+    setNewSlot('');
+  };
+
+  const handleUpdateSlot = (index: number, value: string) => {
+    setFormState((prev) => {
+      const next = [...prev.deliveryTimeSlots];
+      next[index] = value.slice(0, 50);
+      return { ...prev, deliveryTimeSlots: next };
+    });
+  };
+
+  const handleRemoveSlot = (index: number) => {
+    if (formState.deliveryTimeSlots.length <= 1) {
+      toast({
+        title: 'Mínimo requerido',
+        description: 'Debe existir al menos un horario de entrega disponible.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setFormState((prev) => ({
+      ...prev,
+      deliveryTimeSlots: prev.deliveryTimeSlots.filter((_, idx) => idx !== index),
+    }));
+  };
+
   const handleSave = async () => {
     setIsSaving(true);
     try {
@@ -81,10 +137,11 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         greetingName: formState.greetingName.trim() || DEFAULT_SETTINGS.greetingName,
         productionDaysAhead: Math.min(30, Math.max(1, Math.floor(Number(formState.productionDaysAhead) || 2))),
         suggestedDepositPercent: Math.min(100, Math.max(0, Number(formState.suggestedDepositPercent) || 0)),
+        deliveryTimeSlots: normalizeDeliveryTimeSlots(formState.deliveryTimeSlots),
       });
       toast({
         title: 'Parámetros guardados',
-        description: 'Los nuevos precios y configuraciones ya están sincronizados en Firebase.',
+        description: 'Precios, horarios y configuraciones sincronizados en Firebase.',
       });
       onOpenChange(false);
     } catch (error) {
@@ -101,6 +158,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
   const handleReset = () => {
     setFormState(DEFAULT_SETTINGS);
+    setNewSlot('');
     toast({
       title: 'Valores restaurados',
       description: 'Presiona "Guardar Cambios" para aplicar los valores originales.',
@@ -113,22 +171,26 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         <DialogHeader>
           <DialogTitle className="font-headline text-2xl">Parámetros del Sistema</DialogTitle>
           <DialogDescription>
-            Ajusta precios fijos, anticipo sugerido, días del reporte de producción y datos del negocio. Los precios nuevos se aplican a los pedidos que crees a partir de ahora.
+            Ajusta precios, horarios de entrega permitidos, anticipo sugerido, días del reporte de producción y datos del negocio.
           </DialogDescription>
         </DialogHeader>
 
         <Tabs defaultValue="prices" className="w-full pt-2">
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="prices" className="flex items-center gap-1.5">
-              <DollarSign className="h-4 w-4" />
+          <TabsList className="grid w-full grid-cols-4">
+            <TabsTrigger value="prices" className="flex items-center gap-1.5 text-xs sm:text-sm">
+              <DollarSign className="h-4 w-4 shrink-0" />
               Precios
             </TabsTrigger>
-            <TabsTrigger value="production" className="flex items-center gap-1.5">
-              <Factory className="h-4 w-4" />
+            <TabsTrigger value="schedule" className="flex items-center gap-1.5 text-xs sm:text-sm">
+              <Clock className="h-4 w-4 shrink-0" />
+              Horarios
+            </TabsTrigger>
+            <TabsTrigger value="production" className="flex items-center gap-1.5 text-xs sm:text-sm">
+              <Factory className="h-4 w-4 shrink-0" />
               Producción
             </TabsTrigger>
-            <TabsTrigger value="business" className="flex items-center gap-1.5">
-              <Store className="h-4 w-4" />
+            <TabsTrigger value="business" className="flex items-center gap-1.5 text-xs sm:text-sm">
+              <Store className="h-4 w-4 shrink-0" />
               Negocio
             </TabsTrigger>
           </TabsList>
@@ -206,6 +268,65 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                     {Math.round((formState.prices.mediana * (formState.suggestedDepositPercent || 0)) / 100)}).
                   </span>
                 </div>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="schedule" className="space-y-4 pt-4">
+            <div className="rounded-lg border bg-muted/30 p-4 space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="new-delivery-slot">Agregar nuevo horario de entrega</Label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="new-delivery-slot"
+                    value={newSlot}
+                    onChange={(e) => setNewSlot(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddSlot();
+                      }
+                    }}
+                    placeholder="Ej. 3:00 PM o 11:00 AM - 12:00 PM"
+                    maxLength={50}
+                  />
+                  <Button type="button" onClick={handleAddSlot} variant="secondary" className="shrink-0 gap-1.5">
+                    <Plus className="h-4 w-4" />
+                    Agregar
+                  </Button>
+                </div>
+              </div>
+
+              <div className="border-t pt-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>Horarios activos ({formState.deliveryTimeSlots.length})</Label>
+                  <span className="text-xs text-muted-foreground">Edita o elimina cualquier horario</span>
+                </div>
+                <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
+                  {formState.deliveryTimeSlots.map((slot, index) => (
+                    <div key={index} className="flex items-center gap-2">
+                      <Input
+                        value={slot}
+                        onChange={(e) => handleUpdateSlot(index, e.target.value)}
+                        maxLength={50}
+                        aria-label={`Horario ${index + 1}`}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleRemoveSlot(index)}
+                        aria-label={`Eliminar horario ${slot}`}
+                        className="shrink-0 text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Solo estos horarios aparecerán disponibles al registrar un nuevo pedido.
+                </p>
               </div>
             </div>
           </TabsContent>

@@ -47,6 +47,15 @@ service cloud.firestore {
       return status is string && status in ['not-prepared', 'in-oven', 'prepared'];
     }
 
+    function isValidDeliveryTimeSlots(slots) {
+      return slots is list
+        && slots.size() >= 1
+        && slots.size() <= 24
+        && slots[0] is string
+        && slots[0].size() >= 1
+        && slots[0].size() <= 50;
+    }
+
     function isValidOrder(data) {
       return data.keys().hasAll([
         'clientName',
@@ -72,6 +81,8 @@ service cloud.firestore {
         'deliveryTime',
         'contactPhone',
         'initialDeposit',
+        'extraCost',
+        'extraCostNotes',
         'totalCost',
         'paymentStatus',
         'paymentMethod',
@@ -91,7 +102,9 @@ service cloud.firestore {
       && data.deliveryTime is string && data.deliveryTime.size() >= 1 && data.deliveryTime.size() <= 50
       && data.contactPhone is string && data.contactPhone.size() >= 10 && data.contactPhone.size() <= 30
       && isNonNegNumber(data.initialDeposit, 100000)
-      && isNonNegNumber(data.totalCost, 100000)
+      && (!('extraCost' in data) || isNonNegNumber(data.extraCost, 100000))
+      && (!('extraCostNotes' in data) || (data.extraCostNotes is string && data.extraCostNotes.size() <= 300))
+      && isNonNegNumber(data.totalCost, 200000)
       && isValidPaymentStatus(data.paymentStatus)
       && (!('paymentMethod' in data) || isValidPaymentMethod(data.paymentMethod))
       && (!('liquidationPaymentMethod' in data) || isValidPaymentMethod(data.liquidationPaymentMethod))
@@ -129,6 +142,7 @@ service cloud.firestore {
         'greetingName',
         'productionDaysAhead',
         'suggestedDepositPercent',
+        'deliveryTimeSlots',
         'updatedAt'
       ])
       && isValidPricesMap(data.prices)
@@ -138,6 +152,7 @@ service cloud.firestore {
       && data.productionDaysAhead is int && data.productionDaysAhead >= 1 && data.productionDaysAhead <= 30
       && (data.suggestedDepositPercent is int || data.suggestedDepositPercent is float)
       && data.suggestedDepositPercent >= 0 && data.suggestedDepositPercent <= 100
+      && (!('deliveryTimeSlots' in data) || isValidDeliveryTimeSlots(data.deliveryTimeSlots))
       && data.updatedAt is timestamp;
     }
 

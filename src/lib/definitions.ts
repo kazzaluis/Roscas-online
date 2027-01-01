@@ -20,11 +20,13 @@ export type Order = {
   deliveryTime: string;
   contactPhone: string;
   initialDeposit: number;
+  extraCost: number;
+  extraCostNotes?: string;
   totalCost: number;
   paymentStatus: PaymentStatus;
   paymentMethod?: PaymentMethod;
   liquidationPaymentMethod?: PaymentMethod;
-  liquidationDate?: Date; // Add liquidation date
+  liquidationDate?: Date;
   deliveryStatus: DeliveryStatus;
   preparationStatus: PreparationStatus;
   registrationDate: Date;
@@ -38,5 +40,5 @@ export type AppSettings = {
   greetingName: string;
   productionDaysAhead: number;
   suggestedDepositPercent: number;
+  deliveryTimeSlots: string[];
 };
-

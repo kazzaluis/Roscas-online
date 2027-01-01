@@ -162,6 +162,24 @@ const OrderDetailsDialog = ({ order, children }: { order: Order, children: React
           <div className="border-t my-2"></div>
           <h4 className="font-headline text-xl font-bold">Resumen Financiero</h4>
 
+          {order.extraCost > 0 && (
+            <>
+              <div className="grid grid-cols-[180px_1fr] items-center gap-4">
+                <Label className="text-right font-medium text-muted-foreground">Precio Base Rosca:</Label>
+                <span className="font-semibold text-lg">{formatCurrency(Math.max(0, order.totalCost - order.extraCost))}</span>
+              </div>
+              <div className="grid grid-cols-[180px_1fr] items-start gap-4">
+                <Label className="text-right font-medium text-muted-foreground pt-0.5">Costo Extra:</Label>
+                <div className="flex flex-col">
+                  <span className="font-semibold text-lg text-amber-700">+{formatCurrency(order.extraCost)}</span>
+                  {order.extraCostNotes && (
+                    <span className="text-sm text-muted-foreground">{order.extraCostNotes}</span>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
           <div className="grid grid-cols-[180px_1fr] items-center gap-4">
             <Label className="text-right font-medium text-muted-foreground">Costo Total:</Label>
             <span className="font-bold text-3xl">{formatCurrency(order.totalCost)}</span>
@@ -407,7 +425,17 @@ export const columns: ColumnDef<Order>[] = [
     },
     cell: ({ row }) => {
       const amount = parseFloat(row.getValue("totalCost"));
-      return <div className="text-right font-medium">{formatCurrency(amount)}</div>;
+      const extraCost = row.original.extraCost || 0;
+      return (
+        <div className="text-right font-medium flex flex-col items-end">
+          <span>{formatCurrency(amount)}</span>
+          {extraCost > 0 && (
+            <span className="text-[11px] font-normal text-amber-700">
+              Incl. +{formatCurrency(extraCost)} extra
+            </span>
+          )}
+        </div>
+      );
     },
   },
   {

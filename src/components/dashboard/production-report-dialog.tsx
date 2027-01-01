@@ -113,6 +113,8 @@ export function ProductionReportDialog({
     let delayedCount = 0;
     let inOvenCount = 0;
     let notPreparedCount = 0;
+    let extraCostCount = 0;
+    let extraCostSum = 0;
 
     upcomingOrders.forEach((order) => {
       sizeCounts[order.size] = (sizeCounts[order.size] || 0) + 1;
@@ -127,6 +129,10 @@ export function ProductionReportDialog({
         inOvenCount += 1;
       } else {
         notPreparedCount += 1;
+      }
+      if (order.extraCost > 0) {
+        extraCostCount += 1;
+        extraCostSum += order.extraCost;
       }
     });
 
@@ -149,6 +155,8 @@ export function ProductionReportDialog({
       delayedCount,
       inOvenCount,
       notPreparedCount,
+      extraCostCount,
+      extraCostSum,
     };
   }, [upcomingOrders, today]);
 
@@ -330,6 +338,17 @@ export function ProductionReportDialog({
             </div>
           )}
 
+          {order.extraCost > 0 && (
+            <div className="rounded-md border border-amber-300 bg-amber-100/80 px-2.5 py-1.5 text-xs font-semibold text-amber-950 flex flex-wrap items-center justify-between gap-1">
+              <span>
+                Costo extra: +{new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(order.extraCost)}
+              </span>
+              {order.extraCostNotes && (
+                <span className="font-normal text-amber-900">· {order.extraCostNotes}</span>
+              )}
+            </div>
+          )}
+
           {order.observations && (
             <p className="text-xs text-muted-foreground italic">
               Obs: {order.observations}
@@ -444,6 +463,11 @@ export function ProductionReportDialog({
               <p className="text-[11px] text-muted-foreground mt-1">
                 {stats.notPreparedCount} sin iniciar · {stats.inOvenCount} en horno
               </p>
+              {stats.extraCostCount > 0 && (
+                <p className="text-[11px] font-semibold text-amber-800 mt-0.5">
+                  {stats.extraCostCount} con extras (+{new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(stats.extraCostSum)})
+                </p>
+              )}
             </div>
 
             <div className="rounded-xl bg-background/90 border p-3 shadow-sm">
