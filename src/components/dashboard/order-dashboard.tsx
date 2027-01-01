@@ -2,10 +2,10 @@
 'use client';
 
 import { useState, useEffect, useMemo, useTransition } from 'react';
-import { getOrders, subscribeToOrders } from '@/lib/data';
+import { getDirectSales, getOrders, subscribeToDirectSales, subscribeToOrders } from '@/lib/data';
 import { DataTable } from './data-table';
 import { columns } from './columns';
-import type { Order } from '@/lib/definitions';
+import type { DashboardRow, DirectSale, Order } from '@/lib/definitions';
 import { Button } from '@/components/ui/button';
 import { CalendarIcon, Download, RefreshCw, BarChart, Cake } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -28,6 +28,7 @@ import { Switch } from '@/components/ui/switch';
 import { ProductionReportDialog } from './production-report-dialog';
 import { DEFAULT_SETTINGS, subscribeToSettings } from '@/lib/settings';
 import { useToast } from '@/hooks/use-toast';
+import { summarizeDirectSales, type DirectSalesSummary } from '@/lib/direct-sales-summary';
 
 
 interface DailyReport {
@@ -41,6 +42,8 @@ interface DailyReport {
   liquidationsByCash: number;
   liquidationsByTransfer: number;
 
+  directSalesSummary: DirectSalesSummary;
+
   totalByCash: number;
   totalByTransfer: number;
 
@@ -50,14 +53,17 @@ interface DailyReport {
   orders: Order[];
 }
 
-const calculateDailyReport = (reportDate: Date, allOrders: Order[]): DailyReport => {
+const calculateDailyReport = (
+  reportDate: Date,
+  allOrders: Order[],
+  allDirectSales: DirectSale[]
+): DailyReport => {
     let depositsByCash = 0;
     let depositsByTransfer = 0;
     let liquidationsByCash = 0;
     let liquidationsByTransfer = 0;
     let extraCostsTotal = 0;
 
-    // We now iterate through ALL orders, not just the ones created today.
     allOrders.forEach(order => {
         const isRegisteredToday = isSameDay(order.registrationDate, reportDate);
 
@@ -85,10 +91,13 @@ const calculateDailyReport = (reportDate: Date, allOrders: Order[]): DailyReport
         }
     });
 
+    const dayDirectSales = allDirectSales.filter((sale) => isSameDay(sale.saleDate, reportDate));
+    const directSalesSummary = summarizeDirectSales(dayDirectSales);
+
     const depositsTotal = depositsByCash + depositsByTransfer;
     const liquidationsTotal = liquidationsByCash + liquidationsByTransfer;
-    const totalByCash = depositsByCash + liquidationsByCash;
-    const totalByTransfer = depositsByTransfer + liquidationsByTransfer;
+    const totalByCash = depositsByCash + liquidationsByCash + directSalesSummary.cashRevenue;
+    const totalByTransfer = depositsByTransfer + liquidationsByTransfer + directSalesSummary.transferRevenue;
     const totalRevenue = totalByCash + totalByTransfer;
 
     // The list of movements should include orders registered OR liquidated on the report date.
@@ -107,6 +116,7 @@ const calculateDailyReport = (reportDate: Date, allOrders: Order[]): DailyReport
       liquidationsTotal,
       liquidationsByCash,
       liquidationsByTransfer,
+      directSalesSummary,
       totalByCash,
       totalByTransfer,
       extraCostsTotal,
@@ -115,21 +125,36 @@ const calculateDailyReport = (reportDate: Date, allOrders: Order[]): DailyReport
     };
 };
 
-const DailyCashReportDialog = ({ date, orders, open, onOpenChange }: { date: Date, orders: Order[], open: boolean, onOpenChange: (open: boolean) => void }) => {
-  const report = useMemo(() => calculateDailyReport(date, orders), [date, orders]);
+const DailyCashReportDialog = ({
+  date,
+  orders,
+  directSales,
+  open,
+  onOpenChange,
+}: {
+  date: Date;
+  orders: Order[];
+  directSales: DirectSale[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) => {
+  const report = useMemo(
+    () => calculateDailyReport(date, orders, directSales),
+    [date, orders, directSales]
+  );
   
   const formatCurrency = (amount: number) => new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(amount);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Corte de Caja - {format(date, 'PPP', { locale: es })}</DialogTitle>
           <DialogDescription>
-            Resumen de ingresos registrados en esta fecha.
+            Resumen de ingresos registrados en esta fecha (pedidos y ventas directas).
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-6 py-4 text-sm">
+        <div className="grid gap-4 py-4 text-sm">
             <div className="rounded-lg bg-muted p-4 space-y-2">
                 <div className="flex justify-between items-center font-bold text-lg">
                     <span>Ingreso Total del Día:</span>
@@ -178,6 +203,31 @@ const DailyCashReportDialog = ({ date, orders, open, onOpenChange }: { date: Dat
               </div>
             </div>
 
+            <div className="rounded-lg border border-primary/40 bg-primary/5 p-3 space-y-1.5">
+              <div className="flex justify-between items-center font-semibold">
+                <span>Ventas Directas del Día ({report.directSalesSummary.count}):</span>
+                <span>{formatCurrency(report.directSalesSummary.totalRevenue)}</span>
+              </div>
+              {report.directSalesSummary.count > 0 ? (
+                <>
+                  <p className="text-xs font-medium text-foreground">
+                    Tamaños: {report.directSalesSummary.sizeLabel}
+                  </p>
+                  {report.directSalesSummary.fillingLabel && (
+                    <p className="text-xs text-muted-foreground">
+                      Sabores: {report.directSalesSummary.fillingLabel}
+                    </p>
+                  )}
+                  <div className="flex justify-between text-xs text-muted-foreground pt-1">
+                    <span>- Efectivo: {formatCurrency(report.directSalesSummary.cashRevenue)}</span>
+                    <span>- Transferencia: {formatCurrency(report.directSalesSummary.transferRevenue)}</span>
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">Sin ventas directas registradas en esta fecha.</p>
+              )}
+            </div>
+
             <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 space-y-2">
                 <div className="flex justify-between items-center font-semibold text-amber-950">
                     <span>Apartado Especial · Costos Extras del Día</span>
@@ -201,11 +251,17 @@ const DailyCashReportDialog = ({ date, orders, open, onOpenChange }: { date: Dat
             </div>
 
              <div className="space-y-1">
-                <h4 className="font-semibold">Movimientos del Día ({report.orders.length}):</h4>
-                {report.orders.length > 0 ? (
-                    <ul className="pl-4 text-muted-foreground text-xs list-disc list-inside max-h-24 overflow-y-auto">
+                <h4 className="font-semibold">
+                  Movimientos del Día ({report.orders.length + (report.directSalesSummary.count > 0 ? 1 : 0)}):
+                </h4>
+                {report.orders.length > 0 || report.directSalesSummary.count > 0 ? (
+                    <ul className="pl-4 text-muted-foreground text-xs list-disc list-inside max-h-28 overflow-y-auto space-y-0.5">
+                        {report.directSalesSummary.count > 0 && (
+                          <li className="font-medium text-foreground">
+                            Ventas Directas ({report.directSalesSummary.count}): {report.directSalesSummary.sizeLabel} — {formatCurrency(report.directSalesSummary.totalRevenue)}
+                          </li>
+                        )}
                         {report.orders.map(order => {
-                           // Determine which movements happened on the report date for this order
                            const isRegistrationWithDeposit = isSameDay(order.registrationDate, date) && order.initialDeposit > 0;
                            const isLiquidation = order.liquidationDate && isSameDay(order.liquidationDate, date) && (order.totalCost - order.initialDeposit) > 0;
                            
@@ -247,6 +303,7 @@ const DailyCashReportDialog = ({ date, orders, open, onOpenChange }: { date: Dat
 
 export default function OrderDashboard() {
   const [orders, setOrders] = useState<Order[]>([]);
+  const [directSales, setDirectSales] = useState<DirectSale[]>([]);
   const [filterDate, setFilterDate] = useState<Date | undefined>(undefined);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isPending, startTransition] = useTransition();
@@ -265,8 +322,12 @@ export default function OrderDashboard() {
   const fetchOrders = () => {
     startTransition(async () => {
       try {
-        const allOrders = await getOrders();
+        const [allOrders, allDirectSales] = await Promise.all([
+          getOrders(),
+          getDirectSales(),
+        ]);
         setOrders(allOrders);
+        setDirectSales(allDirectSales);
       } catch (error) {
         console.error(error);
         toast({
@@ -290,17 +351,83 @@ export default function OrderDashboard() {
       }
     );
 
+    const unsubscribeDirectSales = subscribeToDirectSales(
+      (liveSales) => {
+        setDirectSales(liveSales);
+      },
+      (err) => {
+        setSubscriptionError(err);
+      }
+    );
+
     const unsubscribeSettings = subscribeToSettings((nextSettings) => {
       setProductionDaysAhead(nextSettings.productionDaysAhead);
     });
 
     return () => {
       unsubscribeOrders();
+      unsubscribeDirectSales();
       unsubscribeSettings();
     };
   }, []);
 
-  const filteredOrders = useMemo(() => {
+  const directSaleGroupRows = useMemo<DashboardRow[]>(() => {
+    const grouped = new Map<string, { dayDate: Date; items: DirectSale[] }>();
+    directSales.forEach((sale) => {
+      const key = format(sale.saleDate, 'yyyy-MM-dd');
+      const existingGroup = grouped.get(key);
+      if (existingGroup) {
+        existingGroup.items.push(sale);
+      } else {
+        grouped.set(key, { dayDate: sale.saleDate, items: [sale] });
+      }
+    });
+
+    const rows: DashboardRow[] = [];
+    Array.from(grouped.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .forEach(([dateKey, group]) => {
+        if (filterDate && !isSameDay(group.dayDate, filterDate)) {
+          return;
+        }
+        const summary = summarizeDirectSales(group.items);
+        const paymentMethodLabel =
+          summary.cashRevenue > 0 && summary.transferRevenue > 0
+            ? undefined
+            : summary.transferRevenue > 0
+            ? 'transferencia'
+            : 'efectivo';
+
+        rows.push({
+          id: `VD-GROUP-${dateKey}`,
+          isDirectSaleGroup: true,
+          directSalesItems: group.items,
+          directSaleDateKey: dateKey,
+          sizeSummaryLabel: summary.sizeLabel,
+          fillingSummaryLabel: summary.fillingLabel,
+          clientName: `Ventas Directas (${summary.count})`,
+          size: 'mediana',
+          filling: 'custom',
+          deliveryDate: group.dayDate,
+          deliveryTime: 'En mostrador',
+          contactPhone: '',
+          initialDeposit: summary.totalRevenue,
+          extraCost: 0,
+          totalCost: summary.totalRevenue,
+          paymentStatus: 'paid',
+          paymentMethod: paymentMethodLabel,
+          liquidationPaymentMethod: paymentMethodLabel,
+          liquidationDate: group.dayDate,
+          deliveryStatus: 'delivered',
+          preparationStatus: 'prepared',
+          registrationDate: group.dayDate,
+        });
+      });
+
+    return rows;
+  }, [directSales, filterDate]);
+
+  const filteredOrders = useMemo<DashboardRow[]>(() => {
     let ordersToFilter = orders;
 
     if (!showDelivered) {
@@ -317,8 +444,8 @@ export default function OrderDashboard() {
       });
     }
     
-    return ordersToFilter;
-  }, [orders, filterDate, showDelivered]);
+    return [...directSaleGroupRows, ...ordersToFilter];
+  }, [directSaleGroupRows, orders, filterDate, showDelivered]);
 
   const handleOpenReport = () => {
     setReportDate(filterDate || new Date());
@@ -329,8 +456,6 @@ export default function OrderDashboard() {
 
   const exportToPDF = () => {
     const doc = new jsPDF({ orientation: 'landscape' });
-    const reportTargetDate = filterDate || new Date();
-    const dailyReport = calculateDailyReport(reportTargetDate, orders);
 
     doc.setFont('Playfair Display', 'bold');
     doc.setFontSize(22);
@@ -341,61 +466,101 @@ export default function OrderDashboard() {
     doc.setTextColor(100);
     doc.text(`Fecha de reporte: ${format(new Date(), 'PPP', { locale: es })}`, 14, 30);
     
-    let tableStartY = 40;
+    let tableStartY = 42;
 
     if (filterDate) {
-      doc.text(`Mostrando pedidos para entregar el: ${format(filterDate, 'PPP', { locale: es })}`, 14, 36);
-      tableStartY = 45;
+      doc.text(`Mostrando movimientos del: ${format(filterDate, 'PPP', { locale: es })}`, 14, 36);
+      tableStartY = 49;
     } else {
-       doc.text(`Mostrando todos los pedidos pendientes`, 14, 36);
-       tableStartY = 45;
+       doc.text(`Mostrando pedidos pendientes y ventas directas`, 14, 36);
+       tableStartY = 49;
     }
 
     // Daily income summary
     const dailyIncomeDate = filterDate || new Date();
-    const incomeReport = calculateDailyReport(dailyIncomeDate, orders);
+    const incomeReport = calculateDailyReport(dailyIncomeDate, orders, directSales);
     
     doc.setFontSize(14);
     doc.setFont('Playfair Display', 'bold');
     doc.text(`Resumen de Ingresos (${format(dailyIncomeDate, 'PPP', { locale: es })})`, doc.internal.pageSize.getWidth() - 15, 22, { align: 'right' });
     
-    doc.setFontSize(10);
+    doc.setFontSize(9.5);
     doc.setFont('Lato', 'normal');
-    let summaryY = 30;
+    let summaryY = 29;
     const summaryX = doc.internal.pageSize.getWidth() - 15;
     
     doc.text(`Ingreso Total del Día: ${formatCurrency(incomeReport.totalRevenue)}`, summaryX, summaryY, { align: 'right' });
-    summaryY += 5;
+    summaryY += 4.5;
     doc.text(`Total Efectivo: ${formatCurrency(incomeReport.totalByCash)}`, summaryX, summaryY, { align: 'right' });
-    summaryY += 5;
+    summaryY += 4.5;
     doc.text(`Total Transferencia: ${formatCurrency(incomeReport.totalByTransfer)}`, summaryX, summaryY, { align: 'right' });
-    summaryY += 5;
+    summaryY += 4.5;
+    const vdSizeNote = incomeReport.directSalesSummary.sizeLabel
+      ? ` (${incomeReport.directSalesSummary.sizeLabel})`
+      : '';
+    doc.text(
+      `Ventas Directas (${incomeReport.directSalesSummary.count}): ${formatCurrency(incomeReport.directSalesSummary.totalRevenue)}${vdSizeNote}`,
+      summaryX,
+      summaryY,
+      { align: 'right' }
+    );
+    summaryY += 4.5;
     doc.text(`Costos Extras (pedidos del día): ${formatCurrency(incomeReport.extraCostsTotal)}`, summaryX, summaryY, { align: 'right' });
 
     const tableExtraTotal = filteredOrders.reduce((acc, o) => acc + (o.extraCost || 0), 0);
+    const tableDirectSalesTotal = filteredOrders
+      .filter((o) => o.isDirectSaleGroup)
+      .reduce((acc, o) => acc + o.totalCost, 0);
+    const tableDirectSalesCount = filteredOrders
+      .filter((o) => o.isDirectSaleGroup)
+      .reduce((acc, o) => acc + (o.directSalesItems?.length ?? 0), 0);
     const tableGrandTotal = filteredOrders.reduce((acc, o) => acc + o.totalCost, 0);
 
     autoTable(doc, {
-      startY: tableStartY + 12,
-      head: [['Nombre Cliente', 'Tamaño', 'Relleno', 'Fecha Entrega', 'Costo Extra', 'Costo Total', 'Anticipo', 'Método Anticipo', 'Saldo Pendiente', 'Pago', 'Entrega', 'Preparación']],
-      body: filteredOrders.map(order => {
-        const remainingBalance = order.totalCost - order.initialDeposit;
-        const extraLabel = order.extraCost > 0
-          ? `${formatCurrency(order.extraCost)}${order.extraCostNotes ? ` (${order.extraCostNotes})` : ''}`
+      startY: tableStartY + 10,
+      head: [['Nombre Cliente', 'Tamaño', 'Relleno', 'Fecha Entrega', 'Costo Extra', 'Costo Total', 'Anticipo', 'Método Pago', 'Saldo Pendiente', 'Pago', 'Entrega', 'Preparación']],
+      body: filteredOrders.map(row => {
+        if (row.isDirectSaleGroup) {
+          const summary = summarizeDirectSales(row.directSalesItems ?? []);
+          const methodLabel =
+            summary.cashRevenue > 0 && summary.transferRevenue > 0
+              ? 'Efectivo / Transf.'
+              : summary.transferRevenue > 0
+              ? 'transferencia'
+              : 'efectivo';
+          return [
+            row.clientName,
+            row.sizeSummaryLabel || '-',
+            row.fillingSummaryLabel || '-',
+            `${format(new Date(row.deliveryDate), 'PPP', { locale: es })} - Mostrador`,
+            formatCurrency(0),
+            formatCurrency(row.totalCost),
+            formatCurrency(row.totalCost),
+            methodLabel,
+            formatCurrency(0),
+            'Pagado',
+            'Entregado',
+            'Preparada',
+          ];
+        }
+
+        const remainingBalance = row.totalCost - row.initialDeposit;
+        const extraLabel = row.extraCost > 0
+          ? `${formatCurrency(row.extraCost)}${row.extraCostNotes ? ` (${row.extraCostNotes})` : ''}`
           : formatCurrency(0);
         return [
-          order.clientName,
-          order.size,
-          order.filling === 'custom' && order.customFillingNotes ? `Personalizado: ${order.customFillingNotes}` : order.filling,
-          `${format(new Date(order.deliveryDate), 'PPP', { locale: es })} - ${order.deliveryTime}`,
+          row.clientName,
+          row.size,
+          row.filling === 'custom' && row.customFillingNotes ? `Personalizado: ${row.customFillingNotes}` : row.filling,
+          `${format(new Date(row.deliveryDate), 'PPP', { locale: es })} - ${row.deliveryTime}`,
           extraLabel,
-          formatCurrency(order.totalCost),
-          formatCurrency(order.initialDeposit),
-          order.paymentMethod || 'N/A',
+          formatCurrency(row.totalCost),
+          formatCurrency(row.initialDeposit),
+          row.paymentMethod || 'N/A',
           formatCurrency(remainingBalance > 0 ? remainingBalance : 0),
-          order.paymentStatus === 'paid' ? 'Pagado' : (order.paymentStatus === 'anticipo' ? 'Anticipo' : 'No Pagado'),
-          order.deliveryStatus === 'delivered' ? 'Entregado' : 'Pendiente',
-          order.preparationStatus === 'prepared' ? 'Preparada' : (order.preparationStatus === 'in-oven' ? 'En Horno' : 'No Preparada'),
+          row.paymentStatus === 'paid' ? 'Pagado' : (row.paymentStatus === 'anticipo' ? 'Anticipo' : 'No Pagado'),
+          row.deliveryStatus === 'delivered' ? 'Entregado' : 'Pendiente',
+          row.preparationStatus === 'prepared' ? 'Preparada' : (row.preparationStatus === 'in-oven' ? 'En Horno' : 'No Preparada'),
         ]
       }),
       theme: 'grid',
@@ -410,16 +575,17 @@ export default function OrderDashboard() {
         fontSize: 8,
       },
       columnStyles: {
+        1: { cellWidth: 32 },
         3: { cellWidth: 35 }, // Fecha Entrega
       }
     });
 
     const finalY = ((doc as any).lastAutoTable?.finalY ?? tableStartY + 25) + 8;
-    doc.setFontSize(10);
+    doc.setFontSize(9.5);
     doc.setFont('Lato', 'bold');
     doc.setTextColor(40);
     doc.text(
-      `Resumen de tabla · Costos Extras: ${formatCurrency(tableExtraTotal)}   |   Total General (con extras): ${formatCurrency(tableGrandTotal)}`,
+      `Resumen de tabla · Ventas Directas (${tableDirectSalesCount}): ${formatCurrency(tableDirectSalesTotal)}   |   Costos Extras: ${formatCurrency(tableExtraTotal)}   |   Total General: ${formatCurrency(tableGrandTotal)}`,
       14,
       finalY
     );
@@ -491,6 +657,7 @@ export default function OrderDashboard() {
       <DailyCashReportDialog
         date={reportDate}
         orders={orders}
+        directSales={directSales}
         open={isReportOpen}
         onOpenChange={setReportOpen}
        />

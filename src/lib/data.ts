@@ -16,12 +16,14 @@ import {
   updateDoc,
   type DocumentData,
 } from 'firebase/firestore';
-import type { Order } from './definitions';
+import type { DirectSale, Order } from './definitions';
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestore-errors';
 
 const ORDERS_COLLECTION = 'orders';
 const ORDERS_QUERY_LIMIT = 200;
+const DIRECT_SALES_COLLECTION = 'directSales';
+const DIRECT_SALES_QUERY_LIMIT = 400;
 
 function toDate(value: unknown): Date {
   if (value instanceof Timestamp) {
@@ -69,10 +71,29 @@ function mapDocToOrder(id: string, data: DocumentData): Order {
   };
 }
 
+function mapDocToDirectSale(id: string, data: DocumentData): DirectSale {
+  return {
+    id,
+    size: data.size,
+    filling: data.filling,
+    customFillingNotes:
+      typeof data.customFillingNotes === 'string' ? data.customFillingNotes : undefined,
+    totalCost: Number(data.totalCost ?? 0),
+    paymentMethod: data.paymentMethod === 'transferencia' ? 'transferencia' : 'efectivo',
+    saleDate: toDate(data.saleDate),
+  };
+}
+
 function createOrderId(): string {
   const timePart = Date.now().toString(36).toUpperCase();
   const randPart = Math.random().toString(36).slice(2, 6).toUpperCase();
   return `ORD-${timePart}-${randPart}`;
+}
+
+function createDirectSaleId(): string {
+  const timePart = Date.now().toString(36).toUpperCase();
+  const randPart = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `VD-${timePart}-${randPart}`;
 }
 
 export function subscribeToOrders(
@@ -107,6 +128,38 @@ export function subscribeToOrders(
   );
 }
 
+export function subscribeToDirectSales(
+  onData: (sales: DirectSale[]) => void,
+  onError?: (error: Error) => void
+): () => void {
+  const q = query(
+    collection(db, DIRECT_SALES_COLLECTION),
+    orderBy('saleDate', 'desc'),
+    limit(DIRECT_SALES_QUERY_LIMIT)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const sales = snapshot.docs.map((snap) =>
+        mapDocToDirectSale(snap.id, snap.data({ serverTimestamps: 'estimate' }))
+      );
+      onData(sales);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, DIRECT_SALES_COLLECTION);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
+        } else {
+          throw wrapped;
+        }
+      }
+    }
+  );
+}
+
 export async function getOrders(): Promise<Order[]> {
   try {
     const q = query(
@@ -120,6 +173,22 @@ export async function getOrders(): Promise<Order[]> {
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, ORDERS_COLLECTION);
+  }
+}
+
+export async function getDirectSales(): Promise<DirectSale[]> {
+  try {
+    const q = query(
+      collection(db, DIRECT_SALES_COLLECTION),
+      orderBy('saleDate', 'desc'),
+      limit(DIRECT_SALES_QUERY_LIMIT)
+    );
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((snap) =>
+      mapDocToDirectSale(snap.id, snap.data({ serverTimestamps: 'estimate' }))
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, DIRECT_SALES_COLLECTION);
   }
 }
 
@@ -206,6 +275,50 @@ export async function addOrder(
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function addDirectSale(
+  sale: Omit<DirectSale, 'id' | 'saleDate'>
+): Promise<DirectSale> {
+  const id = createDirectSaleId();
+  const path = `${DIRECT_SALES_COLLECTION}/${id}`;
+  const cleanNotes = sale.customFillingNotes?.trim().slice(0, 500);
+  const cleanTotal = Math.min(100000, Math.max(0, Number(sale.totalCost) || 0));
+
+  const payload: Record<string, unknown> = {
+    size: sale.size,
+    filling: sale.filling,
+    totalCost: cleanTotal,
+    paymentMethod: sale.paymentMethod === 'transferencia' ? 'transferencia' : 'efectivo',
+    saleDate: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (cleanNotes) {
+    payload.customFillingNotes = cleanNotes;
+  }
+
+  try {
+    await setDoc(doc(db, DIRECT_SALES_COLLECTION, id), payload);
+    return {
+      ...sale,
+      id,
+      totalCost: cleanTotal,
+      customFillingNotes: cleanNotes || undefined,
+      saleDate: new Date(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteDirectSale(id: string): Promise<void> {
+  const path = `${DIRECT_SALES_COLLECTION}/${id}`;
+  try {
+    await deleteDoc(doc(db, DIRECT_SALES_COLLECTION, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { useState, useTransition, useMemo, useEffect } from "react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
-import { CalendarIcon, Sparkles } from "lucide-react";
+import { CalendarIcon, Sparkles, Store } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Form,
@@ -25,15 +25,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { getFillingSuggestionsAction } from "@/lib/actions";
-import { addOrder } from "@/lib/data";
+import { addDirectSale, addOrder } from "@/lib/data";
 import { DEFAULT_SETTINGS, subscribeToSettings } from "@/lib/settings";
-import { orderSchema } from "@/lib/schemas";
+import { directSaleSchema, orderSchema } from "@/lib/schemas";
 import type { AppSettings, OrderSize, PaymentStatus } from "@/lib/definitions";
 
 type OrderFormValues = z.infer<typeof orderSchema>;
@@ -42,6 +44,7 @@ const formatCurrency = (amount: number) =>
   new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(amount);
 
 export default function OrderForm() {
+  const [isDirectSale, setIsDirectSale] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [isSuggesting, startSuggestionTransition] = useTransition();
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -88,12 +91,81 @@ export default function OrderForm() {
   );
 
   const extraCostAmount = useMemo(() => {
+    if (isDirectSale) return 0;
     const num = Number(extraCostInput);
     if (!Number.isFinite(num) || num <= 0) return 0;
     return Math.min(100000, num);
-  }, [extraCostInput]);
+  }, [extraCostInput, isDirectSale]);
 
   const totalCost = useMemo(() => baseCost + extraCostAmount, [baseCost, extraCostAmount]);
+
+  const handleToggleDirectSale = (checked: boolean) => {
+    setIsDirectSale(checked);
+    form.clearErrors();
+    if (checked && !form.getValues("paymentMethod")) {
+      form.setValue("paymentMethod", "efectivo");
+    }
+  };
+
+  function handleDirectSaleSubmit() {
+    const rawValues = form.getValues();
+    const parsed = directSaleSchema.safeParse({
+      size: rawValues.size,
+      filling: rawValues.filling,
+      customFillingNotes: rawValues.customFillingNotes,
+      paymentMethod: rawValues.paymentMethod || "efectivo",
+    });
+
+    if (!parsed.success) {
+      toast({
+        title: "Datos incompletos",
+        description: "Verifica el tamaño y sabor de la rosca.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    startTransition(async () => {
+      try {
+        const salePrice = settings.prices[parsed.data.size as OrderSize] ?? 0;
+        await addDirectSale({
+          size: parsed.data.size,
+          filling: parsed.data.filling,
+          customFillingNotes:
+            parsed.data.filling === "custom" ? parsed.data.customFillingNotes : undefined,
+          totalCost: salePrice,
+          paymentMethod: parsed.data.paymentMethod,
+        });
+
+        form.reset({
+          clientName: "",
+          size: "mediana",
+          filling: "queso con nutela",
+          customFillingNotes: "",
+          contactPhone: "",
+          deliveryTime: "",
+          initialDeposit: 0,
+          extraCost: 0,
+          extraCostNotes: "",
+          observations: "",
+          deliveryDate: new Date(),
+          paymentMethod: parsed.data.paymentMethod,
+        });
+        setSuggestions([]);
+        toast({
+          title: "Venta directa registrada",
+          description: `Rosca ${parsed.data.size} (${formatCurrency(salePrice)}) agregada al corte del día.`,
+        });
+      } catch (error) {
+        console.error(error);
+        toast({
+          title: "Error",
+          description: "No se pudo guardar la venta directa en Firebase.",
+          variant: "destructive",
+        });
+      }
+    });
+  }
 
   function onSubmit(data: OrderFormValues) {
     startTransition(async () => {
@@ -153,6 +225,15 @@ export default function OrderForm() {
     });
   }
 
+  const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    if (isDirectSale) {
+      e.preventDefault();
+      handleDirectSaleSubmit();
+      return;
+    }
+    return form.handleSubmit(onSubmit)(e);
+  };
+
   const handleGetSuggestions = () => {
     startSuggestionTransition(async () => {
       setSuggestions([]);
@@ -198,20 +279,51 @@ export default function OrderForm() {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        <FormField
-          control={form.control}
-          name="clientName"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Pedido a nombre de</FormLabel>
-              <FormControl>
-                <Input placeholder="Ej. Juan Pérez" {...field} />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
+      <form onSubmit={handleFormSubmit} className="space-y-6">
+        <div
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-lg border p-3 transition-colors",
+            isDirectSale ? "border-primary bg-primary/10" : "bg-muted/40"
           )}
-        />
+        >
+          <div className="flex items-center gap-2.5">
+            <Store
+              className={cn(
+                "h-4 w-4 shrink-0",
+                isDirectSale ? "text-primary" : "text-muted-foreground"
+              )}
+            />
+            <div className="space-y-0.5">
+              <Label htmlFor="direct-sale-switch" className="text-sm font-semibold cursor-pointer">
+                Venta Directa
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                Rosca lista en mostrador (solo tamaño y sabor)
+              </p>
+            </div>
+          </div>
+          <Switch
+            id="direct-sale-switch"
+            checked={isDirectSale}
+            onCheckedChange={handleToggleDirectSale}
+          />
+        </div>
+
+        {!isDirectSale && (
+          <FormField
+            control={form.control}
+            name="clientName"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Pedido a nombre de</FormLabel>
+                <FormControl>
+                  <Input placeholder="Ej. Juan Pérez" {...field} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
 
         <div className="grid grid-cols-2 gap-4">
           <FormField
@@ -333,179 +445,185 @@ export default function OrderForm() {
           />
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <FormField
-            control={form.control}
-            name="extraCost"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Costo Extra (MXN)</FormLabel>
-                <FormControl>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="1"
-                    placeholder="0.00"
-                    {...field}
-                    value={field.value ?? ""}
-                    onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name="extraCostNotes"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Detalle de Extra (Opcional)</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder="Ej. Muñequitos, caja especial..."
-                    maxLength={300}
-                    {...field}
-                    value={field.value ?? ""}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          <FormField
-            control={form.control}
-            name="deliveryDate"
-            render={({ field }) => (
-              <FormItem className="flex flex-col">
-                <FormLabel>Fecha de Entrega</FormLabel>
-                <Popover>
-                  <PopoverTrigger asChild>
+        {!isDirectSale && (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <FormField
+                control={form.control}
+                name="extraCost"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Costo Extra (MXN)</FormLabel>
                     <FormControl>
-                      <Button
-                        variant={"outline"}
-                        className={cn(
-                          "w-full pl-3 text-left font-normal",
-                          !field.value && "text-muted-foreground"
-                        )}
-                      >
-                        {field.value ? (
-                          format(field.value, "PPP", { locale: es })
-                        ) : (
-                          <span>Elige una fecha</span>
-                        )}
-                        <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
-                      </Button>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="1"
+                        placeholder="0.00"
+                        {...field}
+                        value={field.value ?? ""}
+                        onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
+                      />
                     </FormControl>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0" align="start">
-                    <Calendar
-                      mode="single"
-                      selected={field.value}
-                      onSelect={field.onChange}
-                      disabled={(date) =>
-                        date < new Date(new Date().setHours(0, 0, 0, 0))
-                      }
-                      initialFocus
-                      locale={es}
-                    />
-                  </PopoverContent>
-                </Popover>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name="deliveryTime"
-            render={({ field }) => (
-              <FormItem className="flex flex-col">
-                <FormLabel>Horario de Entrega</FormLabel>
-                <Select onValueChange={field.onChange} value={field.value}>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="extraCostNotes"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Detalle de Extra (Opcional)</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="Ej. Muñequitos, caja especial..."
+                        maxLength={300}
+                        {...field}
+                        value={field.value ?? ""}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <FormField
+                control={form.control}
+                name="deliveryDate"
+                render={({ field }) => (
+                  <FormItem className="flex flex-col">
+                    <FormLabel>Fecha de Entrega</FormLabel>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <FormControl>
+                          <Button
+                            variant={"outline"}
+                            className={cn(
+                              "w-full pl-3 text-left font-normal",
+                              !field.value && "text-muted-foreground"
+                            )}
+                          >
+                            {field.value ? (
+                              format(field.value, "PPP", { locale: es })
+                            ) : (
+                              <span>Elige una fecha</span>
+                            )}
+                            <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
+                          </Button>
+                        </FormControl>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-auto p-0" align="start">
+                        <Calendar
+                          mode="single"
+                          selected={field.value}
+                          onSelect={field.onChange}
+                          disabled={(date) =>
+                            date < new Date(new Date().setHours(0, 0, 0, 0))
+                          }
+                          initialFocus
+                          locale={es}
+                        />
+                      </PopoverContent>
+                    </Popover>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="deliveryTime"
+                render={({ field }) => (
+                  <FormItem className="flex flex-col">
+                    <FormLabel>Horario de Entrega</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Elige un horario" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {settings.deliveryTimeSlots.map((slot) => (
+                          <SelectItem key={slot} value={slot}>
+                            {slot}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            <FormField
+              control={form.control}
+              name="contactPhone"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Teléfono de Contacto</FormLabel>
                   <FormControl>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Elige un horario" />
-                    </SelectTrigger>
+                    <Input type="tel" placeholder="555-123-4567" {...field} />
                   </FormControl>
-                  <SelectContent>
-                    {settings.deliveryTimeSlots.map((slot) => (
-                      <SelectItem key={slot} value={slot}>
-                        {slot}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </div>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
 
-        <FormField
-          control={form.control}
-          name="contactPhone"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Teléfono de Contacto</FormLabel>
-              <FormControl>
-                <Input type="tel" placeholder="555-123-4567" {...field} />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="initialDeposit"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Depósito Inicial</FormLabel>
-              <div className="flex items-center gap-2">
-                <FormControl>
-                  <Input
-                    type="number"
-                    placeholder="0.00"
-                    {...field}
-                    value={field.value ?? ""}
-                    onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
-                  />
-                </FormControl>
-                {settings.suggestedDepositPercent > 0 &&
-                  settings.suggestedDepositPercent < 100 && (
+            <FormField
+              control={form.control}
+              name="initialDeposit"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Depósito Inicial</FormLabel>
+                  <div className="flex items-center gap-2">
+                    <FormControl>
+                      <Input
+                        type="number"
+                        placeholder="0.00"
+                        {...field}
+                        value={field.value ?? ""}
+                        onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
+                      />
+                    </FormControl>
+                    {settings.suggestedDepositPercent > 0 &&
+                      settings.suggestedDepositPercent < 100 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={setSuggestedDeposit}
+                          className="shrink-0"
+                        >
+                          {settings.suggestedDepositPercent}%
+                        </Button>
+                      )}
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
-                      onClick={setSuggestedDeposit}
+                      onClick={setAsPaid}
                       className="shrink-0"
                     >
-                      {settings.suggestedDepositPercent}%
+                      Pagado
                     </Button>
-                  )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={setAsPaid}
-                  className="shrink-0"
-                >
-                  Pagado
-                </Button>
-              </div>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+                  </div>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </>
+        )}
 
         <FormField
           control={form.control}
           name="paymentMethod"
           render={({ field }) => (
             <FormItem className="space-y-3">
-              <FormLabel>Método de Pago (Anticipo)</FormLabel>
+              <FormLabel>
+                {isDirectSale ? "Método de Pago (Venta Directa)" : "Método de Pago (Anticipo)"}
+              </FormLabel>
               <FormControl>
                 <RadioGroup
                   onValueChange={field.onChange}
@@ -531,26 +649,34 @@ export default function OrderForm() {
           )}
         />
 
-        <FormField
-          control={form.control}
-          name="observations"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Observaciones</FormLabel>
-              <FormControl>
-                <Textarea
-                  placeholder="Notas adicionales sobre el pedido..."
-                  {...field}
-                  value={field.value ?? ""}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+        {!isDirectSale && (
+          <FormField
+            control={form.control}
+            name="observations"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Observaciones</FormLabel>
+                <FormControl>
+                  <Textarea
+                    placeholder="Notas adicionales sobre el pedido..."
+                    {...field}
+                    value={field.value ?? ""}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
 
         <Button type="submit" className="w-full" disabled={isPending}>
-          {isPending ? "Creando Pedido..." : "Crear Pedido"}
+          {isDirectSale
+            ? isPending
+              ? "Registrando Venta..."
+              : "Registrar Venta Directa"
+            : isPending
+            ? "Creando Pedido..."
+            : "Crear Pedido"}
         </Button>
       </form>
     </Form>

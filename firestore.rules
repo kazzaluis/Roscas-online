@@ -200,5 +200,44 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow delete: if false;
     }
+
+    function isValidDirectSale(data) {
+      return data.keys().hasAll([
+        'size',
+        'filling',
+        'totalCost',
+        'paymentMethod',
+        'saleDate',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'size',
+        'filling',
+        'customFillingNotes',
+        'totalCost',
+        'paymentMethod',
+        'saleDate',
+        'updatedAt'
+      ])
+      && isValidOrderSize(data.size)
+      && isValidFilling(data.filling)
+      && (!('customFillingNotes' in data) || (data.customFillingNotes is string && data.customFillingNotes.size() <= 500))
+      && isNonNegNumber(data.totalCost, 100000)
+      && isValidPaymentMethod(data.paymentMethod)
+      && data.saleDate is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Counter direct sales collection: bounded list, strict schema, immutable writes.
+    match /directSales/{saleId} {
+      allow get: if isValidId(saleId);
+      allow list: if request.query.limit != null && request.query.limit <= 500;
+      allow create: if isValidId(saleId)
+        && isValidDirectSale(incoming())
+        && incoming().saleDate == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(saleId);
+    }
   }
 }

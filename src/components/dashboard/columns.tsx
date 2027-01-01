@@ -2,7 +2,7 @@
 "use client";
 
 import { ColumnDef } from "@tanstack/react-table";
-import { ArrowUpDown, MoreHorizontal, CheckCircle, XCircle, Package, Truck, DollarSign, Trash2, Eye, CircleDollarSign, Banknote, Smartphone, User, Cake, ChefHat, CookingPot, AlertTriangle } from "lucide-react";
+import { ArrowUpDown, MoreHorizontal, CheckCircle, XCircle, Package, Truck, DollarSign, Trash2, Eye, CircleDollarSign, Banknote, Smartphone, User, Cake, ChefHat, CookingPot, AlertTriangle, Store } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -28,14 +28,15 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import type { Order, PaymentStatus, DeliveryStatus, PaymentMethod, PreparationStatus } from "@/lib/definitions";
-import { updateOrderStatus, deleteOrder } from "@/lib/data";
+import type { DashboardRow, PaymentStatus, DeliveryStatus, PaymentMethod, PreparationStatus } from "@/lib/definitions";
+import { updateOrderStatus, deleteOrder, deleteDirectSale } from "@/lib/data";
 import { useToast } from "@/hooks/use-toast";
 import { useState, useTransition } from "react";
 import { format, startOfToday } from "date-fns";
 import { es } from "date-fns/locale";
 import Link from 'next/link';
 import { detectOrderFlavors, FLAVOR_THEMES } from "@/lib/flavor-utils";
+import { summarizeDirectSales } from "@/lib/direct-sales-summary";
 
 
 const StatusBadge = ({ status, type }: { status: PaymentStatus | DeliveryStatus | PreparationStatus, type: 'payment' | 'delivery' | 'preparation' }) => {
@@ -107,7 +108,117 @@ const StatusBadge = ({ status, type }: { status: PaymentStatus | DeliveryStatus 
 
 const formatCurrency = (amount: number) => new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(amount);
 
-const OrderDetailsDialog = ({ order, children }: { order: Order, children: React.ReactNode }) => {
+const DirectSalesDetailsDialog = ({ row, children }: { row: DashboardRow, children: React.ReactNode }) => {
+  const sales = row.directSalesItems ?? [];
+  const summary = summarizeDirectSales(sales);
+  const { toast } = useToast();
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleDeleteSale = async (saleId: string) => {
+    setDeletingId(saleId);
+    try {
+      await deleteDirectSale(saleId);
+      toast({
+        title: "Venta eliminada",
+        description: "La venta directa se eliminó del registro del día.",
+      });
+    } catch (error) {
+      console.error(error);
+      toast({
+        title: "Error",
+        description: "No se pudo eliminar la venta directa.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return (
+    <Dialog>
+      <DialogTrigger asChild>{children}</DialogTrigger>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle className="text-2xl font-headline flex items-center gap-2">
+            <Store className="h-5 w-5 text-primary" />
+            Desglose de Ventas Directas ({summary.count})
+          </DialogTitle>
+          <DialogDescription>
+            Mostrador · {format(new Date(row.deliveryDate), "PPP", { locale: es })}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-4 py-2 text-sm">
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-lg border p-3 text-center">
+              <p className="text-xs text-muted-foreground">Chicas</p>
+              <p className="text-2xl font-bold">{summary.sizeCounts.chica}</p>
+            </div>
+            <div className="rounded-lg border p-3 text-center">
+              <p className="text-xs text-muted-foreground">Medianas</p>
+              <p className="text-2xl font-bold">{summary.sizeCounts.mediana}</p>
+            </div>
+            <div className="rounded-lg border p-3 text-center">
+              <p className="text-xs text-muted-foreground">Grandes</p>
+              <p className="text-2xl font-bold">{summary.sizeCounts.grande}</p>
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-muted p-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs text-muted-foreground">Total del Día en Ventas Directas</p>
+              <p className="text-xl font-bold">{formatCurrency(summary.totalRevenue)}</p>
+            </div>
+            <div className="text-right text-xs text-muted-foreground space-y-0.5">
+              <p>Efectivo: <span className="font-semibold text-foreground">{formatCurrency(summary.cashRevenue)}</span></p>
+              <p>Transferencia: <span className="font-semibold text-foreground">{formatCurrency(summary.transferRevenue)}</span></p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="font-semibold">Detalle individual ({sales.length})</h4>
+            <div className="max-h-60 overflow-y-auto divide-y rounded-md border">
+              {sales.map((sale) => (
+                <div key={sale.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-semibold capitalize">
+                      {sale.size} · {sale.filling === 'custom' ? `Personalizado${sale.customFillingNotes ? `: ${sale.customFillingNotes}` : ''}` : sale.filling}
+                    </p>
+                    <p className="text-muted-foreground capitalize">
+                      {format(sale.saleDate, 'HH:mm', { locale: es })} hrs · {sale.paymentMethod}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-semibold">{formatCurrency(sale.totalCost)}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                      disabled={deletingId === sale.id}
+                      onClick={() => handleDeleteSale(sale.id)}
+                      aria-label="Eliminar venta directa"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button type="button" variant="secondary">Cerrar</Button>
+          </DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+const OrderDetailsDialog = ({ order, children }: { order: DashboardRow, children: React.ReactNode }) => {
   const PaymentMethodIcon = ({ method }: { method?: PaymentMethod }) => {
     if (method === 'efectivo') {
       return <Banknote className="inline-block mr-1 h-4 w-4 text-green-600" />;
@@ -248,11 +359,22 @@ const OrderDetailsDialog = ({ order, children }: { order: Order, children: React
 
 
 const ActionsCell = ({ row }: { row: any }) => {
-  const order = row.original as Order;
+  const order = row.original as DashboardRow;
   const { toast } = useToast();
   const [isPending, startTransition] = useTransition();
 
-  const handleStatusUpdate = (updates: Partial<Pick<Order, 'paymentStatus' | 'deliveryStatus' | 'liquidationPaymentMethod' | 'preparationStatus'>>) => {
+  if (order.isDirectSaleGroup) {
+    return (
+      <DirectSalesDetailsDialog row={order}>
+        <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-xs">
+          <Eye className="h-3.5 w-3.5" />
+          Desglose
+        </Button>
+      </DirectSalesDetailsDialog>
+    );
+  }
+
+  const handleStatusUpdate = (updates: Partial<Pick<DashboardRow, 'paymentStatus' | 'deliveryStatus' | 'liquidationPaymentMethod' | 'preparationStatus'>>) => {
     startTransition(async () => {
         try {
             await updateOrderStatus(order.id, updates);
@@ -365,15 +487,29 @@ const ActionsCell = ({ row }: { row: any }) => {
 };
 
 
-export const columns: ColumnDef<Order>[] = [
+export const columns: ColumnDef<DashboardRow>[] = [
   {
     accessorKey: "clientName",
     header: "Pedido a nombre de",
     cell: ({ row }) => {
+      const item = row.original;
+      if (item.isDirectSaleGroup) {
+        return (
+          <div className="flex items-center gap-2">
+            <Store className="h-4 w-4 text-primary shrink-0" />
+            <div className="flex flex-col">
+              <span className="font-semibold">{item.clientName}</span>
+              <Badge variant="secondary" className="w-fit text-[10px] px-1.5 py-0 mt-0.5">
+                Venta Directa
+              </Badge>
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="flex items-center gap-2">
           <User className="h-4 w-4 text-muted-foreground" />
-          <span className="font-medium">{row.original.clientName}</span>
+          <span className="font-medium">{item.clientName}</span>
         </div>
       );
     }
@@ -381,13 +517,37 @@ export const columns: ColumnDef<Order>[] = [
   {
     accessorKey: "size",
     header: "Tamaño",
-    cell: ({ row }) => <span className="capitalize">{row.original.size}</span>,
+    cell: ({ row }) => {
+      const item = row.original;
+      if (item.isDirectSaleGroup) {
+        return <span className="text-xs font-semibold">{item.sizeSummaryLabel}</span>;
+      }
+      return <span className="capitalize">{item.size}</span>;
+    },
   },
   {
     accessorKey: "filling",
     header: "Relleno",
     cell: ({ row }) => {
         const order = row.original;
+        if (order.isDirectSaleGroup) {
+          const summary = summarizeDirectSales(order.directSalesItems ?? []);
+          return (
+            <div className="flex items-center gap-1.5">
+              <span className="flex items-center gap-0.5 shrink-0">
+                {summary.flavorsPresent.map((key) => (
+                  <span
+                    key={key}
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: FLAVOR_THEMES[key].hex }}
+                    title={FLAVOR_THEMES[key].label}
+                  />
+                ))}
+              </span>
+              <span className="text-xs font-medium">{order.fillingSummaryLabel}</span>
+            </div>
+          );
+        }
         const flavors = detectOrderFlavors(order);
         return (
             <div className="flex flex-col">
@@ -469,6 +629,14 @@ export const columns: ColumnDef<Order>[] = [
       },
     cell: ({ row }) => {
       const order = row.original;
+      if (order.isDirectSaleGroup) {
+        return (
+          <div className="flex flex-col">
+            <span className="font-medium">{format(new Date(order.deliveryDate), 'PPP', { locale: es })}</span>
+            <span className="text-xs text-muted-foreground">{order.deliveryTime}</span>
+          </div>
+        );
+      }
       const isDelayed = new Date(order.deliveryDate) < startOfToday() && order.deliveryStatus === 'pending';
       return (
           <div className="flex flex-col">

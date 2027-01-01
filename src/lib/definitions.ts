@@ -33,6 +33,24 @@ export type Order = {
   observations?: string;
 };
 
+export type DirectSale = {
+  id: string;
+  size: OrderSize;
+  filling: Filling;
+  customFillingNotes?: string;
+  totalCost: number;
+  paymentMethod: PaymentMethod;
+  saleDate: Date;
+};
+
+export type DashboardRow = Order & {
+  isDirectSaleGroup?: boolean;
+  directSalesItems?: DirectSale[];
+  directSaleDateKey?: string;
+  sizeSummaryLabel?: string;
+  fillingSummaryLabel?: string;
+};
+
 export type AppSettings = {
   prices: Record<OrderSize, number>;
   brandName: string;

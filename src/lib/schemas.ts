@@ -44,3 +44,14 @@ export const orderSchema = z.object({
     .max(500, 'Las observaciones no pueden exceder 500 caracteres')
     .optional(),
 });
+
+export const directSaleSchema = z.object({
+  size: z.enum(['chica', 'mediana', 'grande']),
+  filling: z.enum(['queso con nutela', 'queso con zarza', 'tradicional (ate)', 'custom']),
+  customFillingNotes: z
+    .string()
+    .max(500, 'Las notas del relleno no pueden exceder 500 caracteres')
+    .optional(),
+  paymentMethod: z.enum(['efectivo', 'transferencia']).default('efectivo'),
+});
+

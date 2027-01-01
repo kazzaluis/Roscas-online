@@ -176,6 +176,55 @@
         "suggestedDepositPercent",
         "updatedAt"
       ]
+    },
+    "DirectSale": {
+      "title": "DirectSale",
+      "description": "An immediate counter sale of a ready-to-sell rosca.",
+      "type": "object",
+      "properties": {
+        "size": {
+          "type": "string",
+          "description": "Size of the rosca sold.",
+          "enum": ["chica", "mediana", "grande"]
+        },
+        "filling": {
+          "type": "string",
+          "description": "Filling flavor of the rosca sold.",
+          "enum": ["queso con nutela", "queso con zarza", "tradicional (ate)", "custom"]
+        },
+        "customFillingNotes": {
+          "type": "string",
+          "description": "Optional notes describing a custom filling.",
+          "maxLength": 500
+        },
+        "totalCost": {
+          "type": "number",
+          "description": "Sale price in MXN."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Payment method used at counter.",
+          "enum": ["efectivo", "transferencia"]
+        },
+        "saleDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp of the direct sale."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the record."
+        }
+      },
+      "required": [
+        "size",
+        "filling",
+        "totalCost",
+        "paymentMethod",
+        "saleDate",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -186,6 +235,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AppSettings" },
       "description": "Singleton business configuration stored at /settings/general."
+    },
+    "/directSales/{saleId}": {
+      "schema": { "$ref": "#/entities/DirectSale" },
+      "description": "Collection of ready-to-sell counter direct sales synchronized in real time."
     }
   }
 }
